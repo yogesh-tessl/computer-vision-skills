@@ -1,9 +1,9 @@
 ---
 name: roboflow-data-management
-description: Use when uploading images, labeling, organizing datasets, creating Roboflow projects (detection/segmentation/keypoint/classification), tags, splits, versions, or RoboQL search.
+description: "Manages Roboflow computer vision data workflows including project creation, image upload, dataset organization, tagging, search, version generation, and export. Use when uploading images, labeling, organizing datasets, creating Roboflow projects (detection/segmentation/keypoint/classification), tags, splits, versions, or RoboQL search."
 ---
 
-> **For agents — source-of-truth:** This skill is authored in [`roboflow/computer-vision-skills`](https://github.com/roboflow/computer-vision-skills) and shipped with the Roboflow plugin. If your client has loaded the plugin (you'll see `roboflow:<name>` skills in your available skills list), use those local skills — they're read fresh from disk every session. The same content served as MCP resources at `roboflow://skills/<name>/...` is a fallback for clients without the plugin and may lag this repo. **Don't call `ReadMcpResourceTool` for `roboflow://skills/...` URIs when a local `roboflow:<name>` skill is available.**
+> **Source-of-truth:** Prefer local `roboflow:<name>` plugin skills over `roboflow://skills/...` MCP resources — MCP may lag this repo.
 
 # Data Management on Roboflow
 
@@ -100,45 +100,15 @@ A version is a **frozen snapshot** of the dataset at a point in time. Changes to
 4. **Augmentation** — applied only to train split
 5. **Generate** — creates immutable version
 
+**Validation checkpoint:** Before generating, verify split ratios sum to 100%, confirm preprocessing settings (especially Resize dimensions), and check that augmentation multiplier won't exceed storage limits. Version generation is irreversible — the snapshot is frozen once created.
+
 ### Preprocessing Options
 
-| Step | Effect |
-|------|--------|
-| Auto-Orient | Strips EXIF, normalizes orientation |
-| Resize | Stretch to / Fit within / Fit (black edges) / Fit (white edges) |
-| Grayscale | Convert RGB to single channel |
-| Auto-Adjust Contrast | Contrast Stretching / Histogram Equalization / Adaptive (CLAHE) |
-| Isolate Objects | Crop each bbox into separate image (converts OD to classification) |
-| Static Crop | Crop all images to fixed region |
-| Tile | Split images into NxN grid (default 2x2, helps small object detection) |
-| Dynamic Crop | Crop images around a specific class |
-| Modify Classes | Remap/omit classes for this version only |
-| Filter Null | Control percentage of unannotated images |
-| Filter by Tag | Require / Exclude / Allow images by tag |
-| Random Sample | Sample a percentage of images per split |
+Common steps: Auto-Orient (EXIF normalization), Resize, Grayscale, Auto-Adjust Contrast (CLAHE), Tile (NxN grid for small objects), Modify Classes (version-level only), Filter by Tag, Filter Null, Random Sample. See [version-options.md](version-options.md) for the full table.
 
 ### Augmentation Options
 
-Applied to train images only. Configurable max version size (e.g., 3x = source + 2 augmented copies).
-
-| Augmentation | Image Level | BBox Level | Tier |
-|--------------|:-----------:|:----------:|------|
-| Flip | yes | yes | Basic |
-| 90 deg Rotate | yes | yes | Basic |
-| Crop | yes | yes | Basic |
-| Rotation | yes | yes | Basic |
-| Shear | yes | yes | Basic |
-| Grayscale | yes | no | Basic |
-| Hue | yes | no | Basic |
-| Saturation | yes | no | Basic |
-| Brightness | yes | yes | Basic |
-| Exposure | yes | yes | Basic |
-| Blur | yes | yes | Basic |
-| Noise | yes | yes | Basic |
-| Camera Gain | yes | yes | Basic |
-| Motion Blur | yes | yes | Basic |
-| Cutout | yes | no | Enhanced (paid) |
-| Mosaic | yes | no | Enhanced (paid) |
+Applied to train images only. Configurable max version size (e.g., 3x = source + 2 augmented copies). Basic tier includes Flip, Rotate, Crop, Shear, Blur, Noise, and brightness/color adjustments. Enhanced tier (paid) adds Cutout and Mosaic. See [version-options.md](version-options.md) for the full table.
 
 ## Dataset Analytics
 
@@ -163,6 +133,8 @@ Managed at Project Settings -> Classes.
 | Lock | "Lock Annotation Classes" prevents new class creation |
 
 **Warning:** Class changes at project level affect all images (irreversible). Use version-level "Modify Classes" preprocessing for non-destructive changes.
+
+**Validation checkpoint:** Before deleting or merging classes, search `class:<name>` via RoboQL to confirm affected image count. Prefer version-level Modify Classes over project-level changes whenever possible.
 
 ## Annotation Groups
 
@@ -204,6 +176,34 @@ project.version(1).download("yolov8")
 | `versions_generate` | Generate a dataset version with preprocessing/augmentation |
 | `versions_get` | Inspect a version |
 | `versions_export` | Export a version in a given format |
+
+### MCP Tool Examples
+
+**Create a project:**
+```json
+{ "tool": "projects_create", "args": { "workspace": "my-workspace", "project_name": "hard-hat-detection", "project_type": "object-detection", "annotation_group": "safety-gear" } }
+```
+
+**Search images with RoboQL:**
+```json
+{ "tool": "images_search", "args": { "workspace": "my-workspace", "project": "hard-hat-detection", "query": "class:helmet AND tag:site-b AND min-annotations:1" } }
+```
+
+**Generate a dataset version:**
+```json
+{ "tool": "versions_generate", "args": { "workspace": "my-workspace", "project": "hard-hat-detection", "settings": { "preprocessing": { "auto-orient": true, "resize": { "width": 640, "height": 640, "format": "Stretch to" } }, "augmentation": { "flip": { "horizontal": true }, "brightness": { "min": -15, "max": 15 } } } } }
+```
+
+## End-to-End Workflow Example
+
+Create project → upload → tag → search → version → export:
+
+1. `projects_create` with type `object-detection`
+2. Upload via CLI: `roboflow import -w <workspace> -p <project-id> ./images/`
+3. Tag images by site: Select images → Apply tags → `site-a`
+4. Search for quality subset: `class:helmet AND min-annotations:2 AND -tag:blurry`
+5. Generate version with Auto-Orient + Resize to 640×640 + Flip augmentation
+6. Export: `project.version(1).download("yolov8")`
 
 ## Related Pages
 
